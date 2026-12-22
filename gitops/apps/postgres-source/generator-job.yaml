@@ -1,0 +1,22 @@
+apiVersion: batch/v1
+kind: Job
+metadata: {name: cdc-generator-seed, namespace: source}
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: gen
+          image: python:3.12-slim
+          command: ["/bin/sh","-c","pip install -q --no-cache-dir psycopg2-binary && python /app/generator.py $GEN_ARGS"]
+          env:
+            - {name: GEN_ARGS, value: ""}
+            - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: source-pg-creds, key: password}}}
+          volumeMounts: [{name: code, mountPath: /app}]
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+      volumes:
+        - name: code
+          configMap: {name: cdc-generator-code}

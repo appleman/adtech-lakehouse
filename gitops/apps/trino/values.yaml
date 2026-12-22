@@ -1,0 +1,44 @@
+image:
+  tag: "484"
+server:
+  workers: 1
+  config:
+    query:
+      maxMemory: "1GB"
+  node:
+    environment: lakehouse
+coordinator:
+  jvm:
+    maxHeapSize: "1536M"
+  config:
+    memory:
+      heapHeadroomPerNode: "256MB"
+    query:
+      maxMemoryPerNode: "512MB"
+  resources:
+    requests: {cpu: 250m, memory: 2Gi}
+    limits: {cpu: "1", memory: 2Gi}
+worker:
+  jvm:
+    maxHeapSize: "1536M"
+  config:
+    memory:
+      heapHeadroomPerNode: "256MB"
+    query:
+      maxMemoryPerNode: "512MB"
+  resources:
+    requests: {cpu: 250m, memory: 2Gi}
+    limits: {cpu: "1", memory: 2Gi}
+catalogs:
+  iceberg: |
+    connector.name=iceberg
+    iceberg.catalog.type=rest
+    iceberg.rest-catalog.uri=http://lakekeeper.storage.svc:8181/catalog
+    iceberg.rest-catalog.warehouse=lakehouse
+    iceberg.rest-catalog.vended-credentials-enabled=false
+    fs.native-s3.enabled=true
+    s3.endpoint=http://minio.storage.svc:9000
+    s3.region=local-01
+    s3.path-style-access=true
+    s3.aws-access-key=minioadmin
+    s3.aws-secret-key=minioadmin-local-pw

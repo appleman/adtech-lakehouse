@@ -1,0 +1,25 @@
+apiVersion: batch/v1
+kind: Job
+metadata: {name: lakekeeper-bootstrap, namespace: storage}
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: curl
+          image: docker.io/curlimages/curl:8.11.1
+          env:
+            - {name: AK, valueFrom: {secretKeyRef: {name: minio-creds, key: accessKey}}}
+            - {name: SK, valueFrom: {secretKeyRef: {name: minio-creds, key: secretKey}}}
+          command: ["/bin/sh","-c"]
+          args:
+            - |
+              set -e
+              LK=http://lakekeeper.storage.svc:8181
+              curl -sf -X POST $LK/management/v1/bootstrap -H 'Content-Type: application/json' -d '{"accept-terms-of-use":true}' || echo "(already bootstrapped)"
+              curl -s -X POST $LK/management/v1/warehouse -H 'Content-Type: application/json' -d "{\"warehouse-name\":\"lakehouse\",\"storage-profile\":{\"type\":\"s3\",\"bucket\":\"lakehouse\",\"key-prefix\":\"warehouse\",\"endpoint\":\"http://minio.storage.svc:9000\",\"region\":\"local-01\",\"path-style-access\":true,\"flavor\":\"s3-compat\",\"sts-enabled\":false},\"storage-credential\":{\"type\":\"s3\",\"credential-type\":\"access-key\",\"aws-access-key-id\":\"$AK\",\"aws-secret-access-key\":\"$SK\"}}"
+              echo; curl -sf $LK/management/v1/warehouse
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}

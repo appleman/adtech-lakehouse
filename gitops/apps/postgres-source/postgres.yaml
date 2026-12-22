@@ -1,0 +1,96 @@
+apiVersion: v1
+kind: Secret
+metadata: {name: source-pg-creds, namespace: source}
+stringData:
+  password: adtech-local-pw
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: source-pg-init, namespace: source}
+data:
+  01-schema.sql: |
+    CREATE TABLE campaigns (
+      campaign_id   serial PRIMARY KEY,
+      name          text NOT NULL,
+      advertiser    text NOT NULL,
+      objective     text NOT NULL,
+      budget_micros bigint NOT NULL,
+      status        text NOT NULL DEFAULT 'active',
+      created_at    timestamptz NOT NULL DEFAULT now(),
+      updated_at    timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE impressions (
+      impression_id bigserial PRIMARY KEY,
+      campaign_id   int NOT NULL REFERENCES campaigns(campaign_id),
+      ts            timestamptz NOT NULL,
+      device        text NOT NULL,
+      country       text NOT NULL,
+      user_agent    text,
+      is_bot        boolean NOT NULL DEFAULT false,
+      cost_micros   bigint NOT NULL,
+      updated_at    timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE clicks (
+      click_id      bigserial PRIMARY KEY,
+      impression_id bigint NOT NULL REFERENCES impressions(impression_id),
+      ts            timestamptz NOT NULL,
+      updated_at    timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE conversions (
+      conversion_id bigserial PRIMARY KEY,
+      click_id      bigint NOT NULL REFERENCES clicks(click_id),
+      ts            timestamptz NOT NULL,
+      revenue_micros bigint NOT NULL,
+      updated_at    timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE INDEX ON impressions (updated_at);
+    CREATE INDEX ON clicks (updated_at);
+    CREATE INDEX ON conversions (updated_at);
+    CREATE INDEX ON campaigns (updated_at);
+    CREATE PUBLICATION adtech_pub FOR ALL TABLES;
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: source}
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432, targetPort: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: postgres, namespace: source}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          args: ["-c","wal_level=logical","-c","max_replication_slots=4","-c","max_wal_senders=4"]
+          env:
+            - {name: POSTGRES_USER, value: adtech}
+            - {name: POSTGRES_DB, value: adtech}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: source-pg-creds, key: password}}}
+          ports: [{containerPort: 5432}]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          readinessProbe:
+            exec: {command: ["pg_isready","-U","adtech","-d","adtech"]}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d}
+      volumes:
+        - name: init
+          configMap: {name: source-pg-init}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: openebs-hostpath
+        resources: {requests: {storage: 5Gi}}

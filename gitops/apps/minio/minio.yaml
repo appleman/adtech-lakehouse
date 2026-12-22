@@ -1,0 +1,69 @@
+apiVersion: v1
+kind: Secret
+metadata: {name: minio-creds, namespace: storage}
+type: Opaque
+stringData:
+  accessKey: minioadmin
+  secretKey: minioadmin-local-pw
+---
+apiVersion: v1
+kind: Service
+metadata: {name: minio, namespace: storage}
+spec:
+  selector: {app: minio}
+  ports:
+    - {name: s3, port: 9000, targetPort: 9000}
+    - {name: console, port: 9001, targetPort: 9001}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: minio, namespace: storage}
+spec:
+  serviceName: minio
+  replicas: 1
+  selector: {matchLabels: {app: minio}}
+  template:
+    metadata: {labels: {app: minio}}
+    spec:
+      containers:
+        - name: minio
+          image: docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+          args: ["server", "/data", "--console-address", ":9001"]
+          env:
+            - {name: MINIO_ROOT_USER, valueFrom: {secretKeyRef: {name: minio-creds, key: accessKey}}}
+            - {name: MINIO_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: minio-creds, key: secretKey}}}
+          ports: [{containerPort: 9000}, {containerPort: 9001}]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /minio/health/ready, port: 9000}
+            periodSeconds: 5
+          volumeMounts: [{name: data, mountPath: /data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: openebs-minio-localpv
+        resources: {requests: {storage: 20Gi}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: minio-make-bucket, namespace: storage}
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: mc
+          image: docker.io/bitnamilegacy/minio-client:latest
+          command: ["/bin/sh","-c"]
+          args:
+            - mc alias set m http://minio:9000 "$U" "$P" && mc mb --ignore-existing m/lakehouse && mc ls m
+          env:
+            - {name: U, valueFrom: {secretKeyRef: {name: minio-creds, key: accessKey}}}
+            - {name: P, valueFrom: {secretKeyRef: {name: minio-creds, key: secretKey}}}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 128Mi}
